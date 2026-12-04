@@ -1,12 +1,33 @@
+/*
+    TODO:
+    - Draw a rectangle
+    - Draw a rounded corner rectangle
+    - Ability to position and set a size and the color for the shapes
+    - Draw a circle
+    - Render image
+ */
 package sdl_gl
 
 import sdl "vendor:sdl3"
 import gl "vendor:OpenGL"
-import "core:math/linalg/glsl"
+import glm "core:math/linalg/glsl"
 
 import "core:fmt"
 
 Vec2 :: [2]f32
+
+Rect :: struct {
+    x, y, w, h: f32
+}
+
+Color :: struct {
+    r: i32,
+    g: i32,
+    b: i32,
+    a: i32
+}
+
+STEEL_BLUE :: Color{32, 128, 200, 255}
 
 WINDOW_WIDTH :: 1000
 WINDOW_HEIGHT :: 500
@@ -14,28 +35,25 @@ WINDOW_HEIGHT :: 500
 GL_MAJOR :: 3
 GL_MINOR :: 3
 
-vertex_shader_source: string = `
-#version 330 core
-layout (location = 0) in vec3 aPos;
-uniform mat4 u_mvp;
-void main() {
-    gl_Position = vec4(aPos, 1.0);
-}
-`
 
-fragment_shader_source : string = `
-#version 330 core
-uniform vec4 u_color;
-out vec4 FragColor;
-void main() {
-    FragColor = u_color;
+Program :: enum {
+    Solid, // for rects and lines
+    Texture, // for images
+    Text
 }
-`
 
 State :: struct {
     window: ^sdl.Window,
-    gl_context: sdl.GLContext
+
+    gl_context: sdl.GLContext,
+    programs: map[Program]u32,
+    gl_uniforms: map[string]gl.Uniform_Info,
+
+    // Map window coordinates into clip space (-1..1)
+    projection: matrix[4, 4]f32
 }
+
+@(private = "file")
 s: ^State
 
 main :: proc() {
@@ -75,25 +93,42 @@ main :: proc() {
     }
 
     gl.load_up_to(GL_MAJOR, GL_MINOR, sdl.gl_set_proc_address)
-    gl.Viewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT)
+
+    // For smooth edges
+    gl.Enable(gl.BLEND)
+    gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+
+    w, h: i32
+    sdl.GetWindowSizeInPixels(s.window, &w, &h)
+    gl.Viewport(0, 0, w, h)
 
     program, program_ok := gl.load_shaders_source(vertex_shader_source, fragment_shader_source)
 	if !program_ok {
 		fmt.eprintln("Failed to create GLSL program")
 		return
 	}
-	defer gl.DeleteProgram(program)
-	gl.UseProgram(program)
+    s.programs[.Solid] = program
 
-    // Example: uniforms[u_color]
-    /*uniforms := gl.get_uniforms_from_program(program)
-	defer delete(uniforms)*/
+	defer gl.DeleteProgram(s.programs[.Solid])
+	gl.UseProgram(s.programs[.Solid])
 
-    // Triangle
+    // Example: uniforms["u_color"].location insted of color_loc := gl.GetUniformLocation(program, "u_color")
+    s.gl_uniforms = gl.get_uniforms_from_program(s.programs[.Solid])
+	defer delete(s.gl_uniforms)
+
     vertices := [?]f32{
+        // Trangle 0-2
         -0.5, -0.5, 0.0,
         0.5, -0.5, 0.0,
         0, 0.5, 0.0,
+
+        // Rectangle/quad 3-8
+        -0.5, 0.5, 0.0,
+        0.5, -0.5, 0.0,
+        0.5, 0.5, 0.0,
+        -0.5, -0.5, 0.0,
+        0.5, -0.5, 0.0,
+        -0.5, 0.5, 0.0,
     }
 
     // TODO: read what all this here does
@@ -102,8 +137,9 @@ main :: proc() {
     gl.GenVertexArrays(1, &vao); defer gl.DeleteVertexArrays(1, &vao)
     gl.BindVertexArray(vao)
 
-    // initialization of OpenGL buffers
-    // Vertext Buffer Object
+    // ::initialization of OpenGL buffers::
+
+    // Vertext Buffer Object (VBO)
     vbo: u32
     gl.GenBuffers(1, &vbo); defer gl.DeleteBuffers(1, &vbo)
     gl.BindBuffer(gl.ARRAY_BUFFER, vbo)
@@ -111,10 +147,6 @@ main :: proc() {
     gl.BufferData(gl.ARRAY_BUFFER, size_of(vertices), raw_data(&vertices), gl.STATIC_DRAW)
     gl.VertexAttribPointer(0, 3, gl.FLOAT, gl.FALSE, 3 * size_of(f32), 0)
     gl.EnableVertexAttribArray(0)
-
-    //projection := glsl.mat4Ortho3d(0, f32(WINDOW_WIDTH), f32(WINDOW_HEIGHT), 0, -1, 1)
-    color_loc := gl.GetUniformLocation(program, "u_color")
-    mvp_loc := gl.GetUniformLocation(program, "u_mvp")
 
     running := true
     main_loop: for running {
@@ -125,28 +157,68 @@ main :: proc() {
                 running = false
                 break
             case .WINDOW_RESIZED:
-                w, h: i32
-                ok := sdl.GetWindowSize(s.window, &w, &h)
-                if ok {
-                    gl.Viewport(0,0,w,h)
-                }
+                on_window_resized()
                 break
             }
+        }
+
+        {
+            w, h: i32
+            ok := sdl.GetWindowSizeInPixels(s.window, &w, &h)
+            gl.Viewport(0, 0, w, h)
+            s.projection = glm.mat4Ortho3d(0, f32(w), f32(h), 0, -1, 1)
         }
 
         gl.ClearColor(0.2, 0.3, 0.3, 1.0)
         gl.Clear(gl.COLOR_BUFFER_BIT)
 
-        gl.Uniform4f(color_loc, 1.0, 0.0, 0.0, 1.0)
-        gl.DrawArrays(gl.TRIANGLES, 0, 3)
-
+        draw_rect_ex({0, 100, 100, 100}, STEEL_BLUE)
+        draw_rect_ex({500, 100, 100, 100}, STEEL_BLUE)
 
         sdl.GL_SwapWindow(s.window)
     }
 
 }
 
+@(private = "file")
+on_window_resized :: proc() {
+    w, h: i32
+    ok := sdl.GetWindowSizeInPixels(s.window, &w, &h)
+    if ok {
+        gl.Viewport(0, 0, w, h)
+    }
+}
+
+draw_rect_ex :: proc(r: Rect, color: Color) {
+    model := glm.mat4Translate({r.x + r.w/2, r.y + r.h/2, 0}) * glm.mat4Scale({r.w, r.h, 1})
+    mvp := s.projection * model
+
+    color_loc := s.gl_uniforms["u_color"].location
+    mvp_loc := s.gl_uniforms["u_mvp"].location
+
+    gl.UniformMatrix4fv(mvp_loc, 1, false, &mvp[0,0])
+    gl.Uniform4f(color_loc, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
+    gl.DrawArrays(gl.TRIANGLES, 3, 6)
+}
+
 destroy :: proc() {
     free(s)
 }
 
+vertex_shader_source: string = `
+#version 330 core
+layout (location = 0) in vec3 aPos;
+uniform mat4 u_mvp;
+void main() {
+    gl_Position = u_mvp * vec4(aPos, 1.0);
+}
+`
+
+fragment_shader_source : string = `
+#version 330 core
+uniform vec4 u_color;
+out vec4 FragColor;
+void main() {
+    FragColor = u_color;
+}
+`
