@@ -1,10 +1,8 @@
 /*
     TODO:
-    - Draw a rectangle
     - Draw a rounded corner rectangle
-    - Ability to position and set a size and the color for the shapes
-    - Draw a circle
     - Render image
+    - Draw text
  */
 package sdl_gl
 
@@ -17,14 +15,17 @@ import "core:fmt"
 Vec2 :: [2]f32
 
 Rect :: struct {
-    x, y, w, h: f32
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
 }
 
 Color :: struct {
     r: i32,
     g: i32,
     b: i32,
-    a: i32
+    a: i32,
 }
 
 STEEL_BLUE :: Color{32, 128, 200, 255}
@@ -34,7 +35,6 @@ WINDOW_HEIGHT :: 500
 
 GL_MAJOR :: 3
 GL_MINOR :: 3
-
 
 Program :: enum {
     Solid, // for rects and lines
@@ -86,10 +86,10 @@ main :: proc() {
     ok := sdl.GL_MakeCurrent(s.window, s.gl_context)
     ensure(ok)
 
-    // TODO: not supported. Why?
-    ok = sdl.SetWindowSurfaceVSync(s.window, 1)
-    if !ok {
-        fmt.eprintf("Failed: SetWindowSurfaceVSync -> %s", sdl.GetError())
+    // 1 = vsync on
+    is_vsync_on := sdl.GL_SetSwapInterval(1)
+    if !is_vsync_on {
+        fmt.printfln("Failed to turn on VSync: ", sdl.GetError())
     }
 
     gl.load_up_to(GL_MAJOR, GL_MINOR, sdl.gl_set_proc_address)
@@ -156,9 +156,6 @@ main :: proc() {
             case .QUIT:
                 running = false
                 break
-            case .WINDOW_RESIZED:
-                on_window_resized()
-                break
             }
         }
 
@@ -173,23 +170,15 @@ main :: proc() {
         gl.Clear(gl.COLOR_BUFFER_BIT)
 
         draw_rect_ex({0, 100, 100, 100}, STEEL_BLUE)
-        draw_rect_ex({500, 100, 100, 100}, STEEL_BLUE)
+        draw_rect_ex({500, 100, 500, 50}, STEEL_BLUE)
 
         sdl.GL_SwapWindow(s.window)
     }
 
 }
 
-@(private = "file")
-on_window_resized :: proc() {
-    w, h: i32
-    ok := sdl.GetWindowSizeInPixels(s.window, &w, &h)
-    if ok {
-        gl.Viewport(0, 0, w, h)
-    }
-}
-
 draw_rect_ex :: proc(r: Rect, color: Color) {
+    // @note(ksala): position rect based on the top left corner
     model := glm.mat4Translate({r.x + r.w/2, r.y + r.h/2, 0}) * glm.mat4Scale({r.w, r.h, 1})
     mvp := s.projection * model
 
