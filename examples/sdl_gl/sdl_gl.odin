@@ -1,6 +1,5 @@
 /*
     TODO:
-    - Draw a rounded corner rectangle
     - Render image
     - Draw text
 
@@ -15,7 +14,7 @@
     https://www.monotype.com/resources/monotype-labs/gpu-text-rendering-techniques
 
 
-    # Hand made hero
+    # Hand made hero (font starting from day 162)
     https://www.youtube.com/watch?v=ZK7PezR1KgU
     https://www.youtube.com/watch?v=jG9qVQ450GA
  */
@@ -62,12 +61,12 @@ Glyph :: struct {
 }
 
 Glyph_Atlas :: struct {
-    texture: u32,           // Texture ID
+    texture: u32,           // Texture ID, on GPU
     pixels: []u8,           // CPU-side copy of the atlas texture
     width: i32,             // Width of the texture in pixels in GPU
     height: i32,            // Height of the texure in pixels in GPU
 
-    /* State for the atlas packer */
+    /* State for packing the atlas */
     cursor_x: i32,          // Cursor position on X axis where to write the next glyph in the texture
     cursor_y: i32,          // Cursor position on Y axis where to write the next glyph in the texture
     row_h: i32,             // Row height in texture
@@ -77,11 +76,11 @@ Font :: struct {
     data: []u8,                     // Font data from font file
     info: stbtt.fontinfo,
     size: f32,                      // Font size
-    scale: f32,                     // Calculated through specified font size
-    ascent: i32,                    // Distance above the baseline to the top of the tallest glyph
-    descent: i32,                   // Distance below the baseline to the bottom of the glyph; Value is usually negative
-    line_gap: i32,                  // Extra space before next line
-    line_height: i32,               // Ascent - descent + line gap
+    scale: f32,                     // Scale for pixel height. Used for calculating pixel values
+    ascent: f32,                    // Distance above the baseline to the top of the tallest glyph in px
+    descent: f32,                   // Distance below the baseline to the bottom of the glyph; Value is usually negative in px
+    line_gap: f32,                  // Extra space before next line in px
+    line_height: f32,               // Ascent - descent + line gap
 
     atlas: Glyph_Atlas,
     glyphs: map[i32]Glyph,           // Stored glyphs in atlas; Key is the codepoint
@@ -99,10 +98,34 @@ GL_MINOR :: 3
 ATLAS_W :: 1024
 ATLAS_H :: 1024
 
-
 Program_Type :: enum {
     Solid, // for rects and lines
     Texture, // for images
+}
+
+Solid_Uniform :: struct {
+    color_loc: i32,
+    mvp_loc: i32,
+    radius_loc: i32,
+    size_loc: i32
+}
+
+Texture_Uniform :: struct {
+    proj_loc: i32,
+    tex_loc: i32,
+    color_loc: i32,
+}
+
+Uniform :: union {
+    Solid_Uniform,
+    Texture_Uniform
+}
+
+Program :: struct {
+    id: u32,
+    type: Program_Type,
+    vao, vbo: u32,
+    uniform: Uniform
 }
 
 GL_Uniform :: struct {
@@ -116,20 +139,23 @@ State :: struct {
     window: ^sdl.Window,
 
     gl_context: sdl.GLContext,
-    programs: map[Program_Type]u32,
-    gl_uniform: GL_Uniform,
+    programs: [Program_Type]Program,
 
     // Map entered coordinates into clip space -1..1
-    // To use friendlier coordinates
+    // to use friendlier coordinates
     projection: matrix[4, 4]f32,
 
-    font: Font,
+    text_verts: [dynamic]Vertex,
 }
 
 @(private = "file")
 s: ^State
 
-// @todo: look at raylib
+// TODO:
+load_font_from_memory :: proc() {
+}
+
+@(require_results)
 load_font :: proc(path: string, size: f32) -> (Font, bool) {
     font := Font{}
 
@@ -149,13 +175,19 @@ load_font :: proc(path: string, size: f32) -> (Font, bool) {
     // Unscaled font design units, not pixels.
     // For pixels multiply values with the scale value
     // Ex: ascent_px = font.ascent * font.scale
-    stbtt.GetFontVMetrics(&font.info, &font.ascent, &font.descent, &font.line_gap)
+    ascent, descent, line_gap: i32
+    stbtt.GetFontVMetrics(&font.info, &ascent, &descent, &line_gap)
+
+    // Store values as px
+    font.ascent = f32(ascent) * font.scale
+    font.descent = f32(descent) * font.scale
+    font.line_gap = f32(line_gap) * font.scale
 
     // font.ascent - font.descent because font.descent is usually negative
     font.line_height = font.ascent - font.descent + font.line_gap
 
-    font.atlas.width = 512
-    font.atlas.height = 512
+    font.atlas.width = ATLAS_W
+    font.atlas.height = ATLAS_H
 
     font.atlas.pixels = make([]u8, font.atlas.width * font.atlas.height)
 
@@ -171,6 +203,8 @@ load_font :: proc(path: string, size: f32) -> (Font, bool) {
 }
 
 destroy_font :: proc(font: ^Font) {
+    print_atlas(font^)
+
     gl.DeleteTextures(1, &font.atlas.texture)
     delete(font.data)
     delete(font.glyphs)
@@ -205,7 +239,10 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
     if bitmap_box_width == 0 || bitmap_box_height == 0 {
         advance: i32
         stbtt.GetGlyphHMetrics(&font.info, glyph_index, &advance, nil)
-        g = { advance = f32(advance) * font.scale }
+        g = { 
+            advance = f32(advance) * font.scale
+        }
+
         font.glyphs[i32(ch)] = g
         return g, true
     }
@@ -222,41 +259,148 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
         dst,
         bitmap_box_width,
         bitmap_box_height,
-        font.atlas.width,
+        bitmap_box_width, //font.atlas.width, // note(ksala): if i use font.atlas.width then the png looks fine but the texture seems broken
         font.scale,
         font.scale,
         glyph_index)
 
-    // Upload the new glyph bitmap
+    // Upload the new glyph bitmap; Update texture
     gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
-    gl.TexSubImage2D(gl.TEXTURE_2D, 0, cursor_x, cursor_y, bitmap_box_width, bitmap_box_width, gl.RED, gl.UNSIGNED_BYTE, dst)
+    gl.TexSubImage2D(gl.TEXTURE_2D, 0, cursor_x, cursor_y, bitmap_box_width, bitmap_box_height, gl.RED, gl.UNSIGNED_BYTE, dst)
 
+    // TODO: lsb is not used, why?
     adv, lsb: i32
     stbtt.GetGlyphHMetrics(&font.info, glyph_index, &adv, &lsb)
 
     g = {
         uv = Rect{x = f32(cursor_x), y = f32(cursor_y), w = f32(bitmap_box_width), h = f32(bitmap_box_height)},
         offset = {f32(x0), f32(y0)},
-        advance = f32(adv) * font.scale,
+        advance = f32(adv) * font.scale
     }
     font.glyphs[i32(ch)] = g
     return g, true
 }
 
+// TODO: grow the atlas if full
 @(private = "file")
+@(require_results)
 atlas_alloc :: proc(a: ^Glyph_Atlas, w, h: i32) -> (x, y: i32, ok: bool) {
-    if a.cursor_x + w > a.width { a.cursor_x = 0; a.cursor_y += a.row_h; a.row_h = 0 }
-    if a.cursor_y + h > a.height { return 0, 0, false } // atlas full → grow or flush
-    x = a.cursor_x; y = a.cursor_y
-    a.cursor_x += w
-    if h > a.row_h { a.row_h = h }
+    PAD :: 2
+
+    if a.cursor_x + w > a.width {
+        a.cursor_x = 0
+        a.cursor_y += a.row_h
+        a.row_h = 0
+    }
+
+    // TODO: atlas full -> grow
+    if a.cursor_y + h > a.height {
+        return 0, 0, false
+    } 
+
+    x = a.cursor_x
+    y = a.cursor_y
+    a.cursor_x += w + PAD
+
+    if h > a.row_h {
+        a.row_h = h
+    }
     return x, y, true
 }
 
+// Grow the size of the glyph atlas
+@(private = "file")
+atlas_grow :: proc(a: ^Glyph_Atlas) {
+    // TODO
+}
 
-// See the generated atlas
+draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
+    p := &s.programs[.Texture] 
+    gl.UseProgram(p.id)
+
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindVertexArray(p.vao)
+
+    build_text_vertices(font, text, pos.x, pos.y, &s.text_verts)
+
+    gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
+
+    gl.BindBuffer(gl.ARRAY_BUFFER, p.vbo)
+    gl.BufferData(gl.ARRAY_BUFFER, len(s.text_verts)*size_of(Vertex), raw_data(s.text_verts), gl.DYNAMIC_DRAW)
+
+    u := p.uniform.(Texture_Uniform)
+
+    gl.UniformMatrix4fv(u.proj_loc, 1, false, &s.projection[0,0])
+    gl.Uniform1i(u.tex_loc, 0)
+    gl.Uniform4f(u.color_loc, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
+
+    gl.DrawArrays(gl.TRIANGLES, 0, i32(len(s.text_verts)))
+}
+
+build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynamic]Vertex) {
+    clear(verts)
+    reserve(verts, len(text) * 6)
+
+    inv_w := 1.0 / f32(font.atlas.width)
+    inv_h := 1.0 / f32(font.atlas.height)
+
+    pen_x := x
+    baseline := y + font.ascent
+
+    for r in text {
+        if r == '\n' {
+            pen_x = x
+            baseline += font.line_height
+            continue
+        }
+
+        g, ok := get_glyph(font, r)
+        if !ok do g, _ = get_glyph(font,'?') // fallback
+
+        if g.uv.w <= 0 || g.uv.h <= 0 {
+            pen_x += g.advance
+            continue
+        }
+
+        // Where to draw
+        x0 := pen_x + g.offset.x
+        y0 := baseline - (g.uv.y - g.offset.y)
+        x1 := x0 + g.uv.w
+        y1 := y0 + g.uv.h
+
+        // Where in atlas
+        u0 := g.uv.x * inv_w
+        v0 := g.uv.y * inv_h
+        u1 := (g.uv.x + g.uv.w) * inv_w
+        v1 := (g.uv.y + g.uv.h) * inv_h
+
+        append(verts,
+            Vertex{{x0, y0}, {u0, v0}}, // top-left
+            Vertex{{x1, y0}, {u1, v0}}, // top-right
+            Vertex{{x1, y1}, {u1, v1}}, // bottom-right
+            Vertex{{x0, y0}, {u0, v0}}, // top-left
+            Vertex{{x1, y1}, {u1, v1}}, // bottom-right
+            Vertex{{x0, y1}, {u0, v1}}, // bottom-left
+        )
+
+        pen_x += g.advance
+    }
+}
+
+measure_text :: proc(font: Font, text: string) -> f32 {
+    // TODO
+    return 0
+}
+
+// Visualize the generated atlas
 print_atlas :: proc(font: Font) {
-    stbi.write_png("atlas.png", font.atlas.width, font.atlas.height, 1, raw_data(font.atlas.pixels), c.ptrdiff_t(font.atlas.width))
+    stbi.write_png(
+        "atlas.png",
+        font.atlas.width,
+        font.atlas.height,
+        1,
+        raw_data(font.atlas.pixels),
+        c.ptrdiff_t(font.atlas.width))
 }
 
 main :: proc() {
@@ -297,7 +441,7 @@ main :: proc() {
 
     gl.load_up_to(GL_MAJOR, GL_MINOR, sdl.gl_set_proc_address)
 
-    // For smooth edges
+    // For transparency
     gl.Enable(gl.BLEND)
     gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 
@@ -305,73 +449,20 @@ main :: proc() {
     sdl.GetWindowSizeInPixels(s.window, &w, &h)
     gl.Viewport(0, 0, w, h)
 
-    program, program_ok := gl.load_shaders_source(vertex_source, fragment_source)
-	if !program_ok {
-		fmt.eprintln("Failed to create GLSL program")
-		return
-	}
-    s.programs[.Solid] = program
+    register_program_solid()
+    register_program_texture()
 
-	defer gl.DeleteProgram(s.programs[.Solid])
-	gl.UseProgram(s.programs[.Solid])
-
-    s.gl_uniform.color_loc = gl.GetUniformLocation(s.programs[.Solid], "u_color")
-    s.gl_uniform.mvp_loc = gl.GetUniformLocation(s.programs[.Solid], "u_mvp")
-    s.gl_uniform.radius_loc = gl.GetUniformLocation(s.programs[.Solid], "u_radius")
-    s.gl_uniform.size_loc = gl.GetUniformLocation(s.programs[.Solid], "u_size")
-
-    // Rectangle
-    vertices := [?]f32{
-        -0.5, 0.5, 0.0,
-        0.5, -0.5, 0.0,
-        0.5, 0.5, 0.0,
-        -0.5, -0.5, 0.0,
-        0.5, -0.5, 0.0,
-        -0.5, 0.5, 0.0,
-    }
-
-    // TODO: read what all this here does
-    // Vertext Array Object (VAO)
-    vao: u32
-    gl.GenVertexArrays(1, &vao); defer gl.DeleteVertexArrays(1, &vao)
-    gl.BindVertexArray(vao)
-
-    // ::initialization of OpenGL buffers::
-
-    // Vertext Buffer Object (VBO)
-    vbo: u32
-    gl.GenBuffers(1, &vbo); defer gl.DeleteBuffers(1, &vbo)
-    gl.BindBuffer(gl.ARRAY_BUFFER, vbo)
-
-    gl.BufferData(gl.ARRAY_BUFFER, size_of(vertices), raw_data(&vertices), gl.STATIC_DRAW)
-    gl.VertexAttribPointer(0, 3, gl.FLOAT, gl.FALSE, 3 * size_of(f32), 0)
-    gl.EnableVertexAttribArray(0)
-
-    // register texture program
-    texture_program, texture_program_ok := gl.load_shaders_source(texture_vertex_source, texture_fragment_source)
-    if !program_ok {
-        fmt.eprintln("Failed to create GLSL program")
-        return
-    }
-    s.programs[.Texture] = program
-
-    defer gl.DeleteProgram(s.programs[.Texture])
-    gl.UseProgram(s.programs[.Texture])
-
-    proj_loc  := gl.GetUniformLocation(texture_program, "u_proj")
-    tex_loc   := gl.GetUniformLocation(texture_program, "u_tex")
-    color_loc := gl.GetUniformLocation(texture_program, "u_color")
-
-    font, _ := load_font("../assets/IBMPlexMono-Regular.ttf", 20)
+    font, _ := load_font("../assets/IBMPlexMono-Regular.ttf", 30)
     defer destroy_font(&font)
 
-    foo := "ü" 
-    for c in foo {
-        get_glyph(&font, c)
-    }
+    /*{
+        // TODO: testing
+        foo := "ükristensala'ttasdfaacccdadf" 
+        for c in foo {
+            get_glyph(&font, c)
+        }
 
-    print_atlas(font)
-
+   }*/
 
     running := true
     main_loop: for running {
@@ -387,8 +478,8 @@ main :: proc() {
         w, h: i32
         ok := sdl.GetWindowSizeInPixels(s.window, &w, &h)
         gl.Viewport(0, 0, w, h)
+        //s.projection = glm.mat4Ortho3d(0, f32(w), 0, f32(h), -1, 1)
         s.projection = glm.mat4Ortho3d(0, f32(w), f32(h), 0, -1, 1)
-
 
         gl.ClearColor(0.2, 0.3, 0.3, 1.0)
         gl.Clear(gl.COLOR_BUFFER_BIT)
@@ -403,26 +494,115 @@ main :: proc() {
             BLACK,
             {17, 17, 17, 17})
 
+        draw_text("testing kristen sla 112341234123fasasdfoi;lajsdf", {10,10}, BLACK, &font)
+        draw_text("This is another line", {10,50}, BLACK, &font)
+
         sdl.GL_SwapWindow(s.window)
     }
 
 }
 
+register_program_texture :: proc() {
+    texture_program, ok := gl.load_shaders_source(texture_vertex_source, texture_fragment_source)
+    if !ok {
+        fmt.eprintln("Failed to create GLSL program")
+        return
+    }
+
+    s.programs[.Texture] = {
+        id = texture_program,
+        uniform = Texture_Uniform{}
+    }
+
+    p := &s.programs[.Texture]
+    gl.GenVertexArrays(1, &p.vao)
+    gl.BindVertexArray(p.vao)
+    gl.GenBuffers(1, &p.vbo)
+    gl.BindBuffer(gl.ARRAY_BUFFER, p.vbo)
+
+    stride := i32(size_of(Vertex))
+    gl.EnableVertexAttribArray(0)
+    gl.VertexAttribPointer(0, 2, gl.FLOAT, gl.FALSE, stride, 0)
+    gl.EnableVertexAttribArray(1)
+    gl.VertexAttribPointer(1, 2, gl.FLOAT, gl.FALSE, stride, offset_of(Vertex, uv))
+
+    //gl.UseProgram(s.programs[.Texture].id)
+    u := &s.programs[.Texture].uniform.(Texture_Uniform)
+
+    u.proj_loc = gl.GetUniformLocation(texture_program, "u_proj")
+    u.tex_loc = gl.GetUniformLocation(texture_program, "u_tex")
+    u.color_loc = gl.GetUniformLocation(texture_program, "u_color")
+
+
+}
+
+register_program_solid :: proc() {
+    program, program_ok := gl.load_shaders_source(vertex_source, fragment_source)
+    if !program_ok {
+        fmt.eprintln("Failed to create GLSL program")
+        return
+    }
+    s.programs[.Solid] = {
+        id = program,
+        uniform = Solid_Uniform{}
+    }
+
+    u := &s.programs[.Solid].uniform.(Solid_Uniform)
+
+    u.color_loc = gl.GetUniformLocation(s.programs[.Solid].id, "u_color")
+    u.mvp_loc = gl.GetUniformLocation(s.programs[.Solid].id, "u_mvp")
+    u.radius_loc = gl.GetUniformLocation(s.programs[.Solid].id, "u_radius")
+    u.size_loc = gl.GetUniformLocation(s.programs[.Solid].id, "u_size")
+
+    // Rectangle
+    vertices := [?]f32{
+        -0.5, 0.5, 0.0,
+        0.5, -0.5, 0.0,
+        0.5, 0.5, 0.0,
+        -0.5, -0.5, 0.0,
+        0.5, -0.5, 0.0,
+        -0.5, 0.5, 0.0,
+    }
+
+    gl.GenVertexArrays(1, &s.programs[.Solid].vao)
+    gl.BindVertexArray(s.programs[.Solid].vao)
+
+    gl.GenBuffers(1, &s.programs[.Solid].vbo)
+    gl.BindBuffer(gl.ARRAY_BUFFER, s.programs[.Solid].vbo)
+    gl.BufferData(gl.ARRAY_BUFFER, size_of(vertices), raw_data(&vertices), gl.STATIC_DRAW)
+    gl.EnableVertexAttribArray(0)
+    gl.VertexAttribPointer(0, 3, gl.FLOAT, gl.FALSE, 3 * size_of(f32), 0)
+    gl.BindVertexArray(0) // unbind to avoid accidental mutation
+}
+
 draw_rect_ex :: proc(r: Rect, color: Color, radius: Vec4 = {0,0,0,0}) {
-    gl.UseProgram(s.programs[.Solid])
+    gl.UseProgram(s.programs[.Solid].id)
+    gl.BindVertexArray(s.programs[.Solid].vao)
 
     // @note(ksala): position rect by the top left corner
-    model := glm.mat4Translate({r.x + r.w/2, r.y + r.h/2, 0}) * glm.mat4Scale({r.w, -r.h, 1})
+    model := glm.mat4Translate({r.x + r.w/2, r.y + r.h/2, 0}) * glm.mat4Scale({r.w, r.h, 1})
     mvp := s.projection * model
 
-    gl.UniformMatrix4fv(s.gl_uniform.mvp_loc, 1, false, &mvp[0,0])
-    gl.Uniform4f(s.gl_uniform.color_loc, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
-    gl.Uniform2f(s.gl_uniform.size_loc, r.w, r.h)
-    gl.Uniform4f(s.gl_uniform.radius_loc, radius[0], radius[1], radius[2], radius[3])
+    uniform := s.programs[.Solid].uniform.(Solid_Uniform)
+
+    gl.UniformMatrix4fv(uniform.mvp_loc, 1, false, &mvp[0,0])
+    gl.Uniform4f(uniform.color_loc, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
+    gl.Uniform2f(uniform.size_loc, r.w, r.h)
+    gl.Uniform4f(uniform.radius_loc, radius[0], radius[1], radius[2], radius[3])
     gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
 
 destroy :: proc() {
+    gl.DeleteVertexArrays(1, &s.programs[.Solid].vao)
+    gl.DeleteBuffers(1, &s.programs[.Solid].vbo)
+	gl.DeleteProgram(s.programs[.Solid].id)
+
+    gl.DeleteVertexArrays(1, &s.programs[.Texture].vao)
+    gl.DeleteBuffers(1, &s.programs[.Texture].vbo)
+    gl.DeleteProgram(s.programs[.Texture].id)
+
+    delete(s.text_verts)
+
     free(s)
 }
 
