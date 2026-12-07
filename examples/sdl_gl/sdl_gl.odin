@@ -259,14 +259,17 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
         dst,
         bitmap_box_width,
         bitmap_box_height,
-        bitmap_box_width, //font.atlas.width, // note(ksala): if i use font.atlas.width then the png looks fine but the texture seems broken
+        font.atlas.width,
         font.scale,
         font.scale,
         glyph_index)
 
     // Upload the new glyph bitmap; Update texture
     gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1) // rows are 1-byte-aligned
+    gl.PixelStorei(gl.UNPACK_ROW_LENGTH, font.atlas.width) // source row stride
     gl.TexSubImage2D(gl.TEXTURE_2D, 0, cursor_x, cursor_y, bitmap_box_width, bitmap_box_height, gl.RED, gl.UNSIGNED_BYTE, dst)
+    gl.PixelStorei(gl.UNPACK_ROW_LENGTH, 0) // reset for other uploads
 
     // TODO: lsb is not used, why?
     adv, lsb: i32
@@ -478,7 +481,6 @@ main :: proc() {
         w, h: i32
         ok := sdl.GetWindowSizeInPixels(s.window, &w, &h)
         gl.Viewport(0, 0, w, h)
-        //s.projection = glm.mat4Ortho3d(0, f32(w), 0, f32(h), -1, 1)
         s.projection = glm.mat4Ortho3d(0, f32(w), f32(h), 0, -1, 1)
 
         gl.ClearColor(0.2, 0.3, 0.3, 1.0)
