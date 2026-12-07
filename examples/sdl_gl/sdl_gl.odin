@@ -1,7 +1,7 @@
 /*
     TODO:
+    - Text font seems too small for the given font size
     - Render image
-    - Draw text
 
     # Text rendering::
     https://dev.to/shreyaspranav/how-to-render-truetype-fonts-in-opengl-using-stbtruetypeh-1p5k
@@ -317,29 +317,8 @@ atlas_grow :: proc(a: ^Glyph_Atlas) {
     // TODO
 }
 
-draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
-    p := &s.programs[.Texture] 
-    gl.UseProgram(p.id)
 
-    gl.ActiveTexture(gl.TEXTURE0)
-    gl.BindVertexArray(p.vao)
-
-    build_text_vertices(font, text, pos.x, pos.y, &s.text_verts)
-
-    gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
-
-    gl.BindBuffer(gl.ARRAY_BUFFER, p.vbo)
-    gl.BufferData(gl.ARRAY_BUFFER, len(s.text_verts)*size_of(Vertex), raw_data(s.text_verts), gl.DYNAMIC_DRAW)
-
-    u := p.uniform.(Texture_Uniform)
-
-    gl.UniformMatrix4fv(u.proj_loc, 1, false, &s.projection[0,0])
-    gl.Uniform1i(u.tex_loc, 0)
-    gl.Uniform4f(u.color_loc, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
-
-    gl.DrawArrays(gl.TRIANGLES, 0, i32(len(s.text_verts)))
-}
-
+@(private = "file")
 build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynamic]Vertex) {
     clear(verts)
     reserve(verts, len(text) * 6)
@@ -455,7 +434,11 @@ main :: proc() {
     register_program_solid()
     register_program_texture()
 
-    font, _ := load_font("../assets/IBMPlexMono-Regular.ttf", 30)
+    font, font_ok := load_font("../assets/JetBrainsMono-Regular.ttf", 30)
+    if !font_ok {
+        fmt.eprintln("Could not load the font")
+        return
+    }
     defer destroy_font(&font)
 
     /*{
@@ -491,18 +474,32 @@ main :: proc() {
             STEEL_BLUE, 
             {20, 20, 20, 20})
 
+
+
+        x := f32(w/2) - 250
+        y := f32(h/2) - 500
+        enable_scissor_mode(i32(x), i32(y), 500, 1000)
         draw_rect_ex(
-            {f32(w/2) - 250, f32(h/2) - 500, 500, 1000},
+            {x, y, 500, 1000},
             BLACK,
             {17, 17, 17, 17})
 
-        draw_text("testing kristen sla 112341234123fasasdfoi;lajsdf", {10,10}, BLACK, &font)
+        draw_text("testia 112üÜÜÕ90=0ää341234123fasasdfoi;lajsdf", {x + 10 , y + 10}, STEEL_BLUE, &font)
+        end_scissor_mode()
+
         draw_text("This is another line", {10,50}, BLACK, &font)
 
         sdl.GL_SwapWindow(s.window)
     }
 
 }
+
+enable_scissor_mode :: proc(x, y, w, h: i32) {
+    gl.Enable(gl.SCISSOR_TEST)
+    gl.Scissor(x, y, w, h)
+}
+
+end_scissor_mode :: proc() { gl.Disable(gl.SCISSOR_TEST) } 
 
 register_program_texture :: proc() {
     texture_program, ok := gl.load_shaders_source(texture_vertex_source, texture_fragment_source)
@@ -575,6 +572,29 @@ register_program_solid :: proc() {
     gl.EnableVertexAttribArray(0)
     gl.VertexAttribPointer(0, 3, gl.FLOAT, gl.FALSE, 3 * size_of(f32), 0)
     gl.BindVertexArray(0) // unbind to avoid accidental mutation
+}
+
+draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
+    p := &s.programs[.Texture] 
+    gl.UseProgram(p.id)
+
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindVertexArray(p.vao)
+
+    build_text_vertices(font, text, pos.x, pos.y, &s.text_verts)
+
+    gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
+
+    gl.BindBuffer(gl.ARRAY_BUFFER, p.vbo)
+    gl.BufferData(gl.ARRAY_BUFFER, len(s.text_verts)*size_of(Vertex), raw_data(s.text_verts), gl.DYNAMIC_DRAW)
+
+    u := p.uniform.(Texture_Uniform)
+
+    gl.UniformMatrix4fv(u.proj_loc, 1, false, &s.projection[0,0])
+    gl.Uniform1i(u.tex_loc, 0)
+    gl.Uniform4f(u.color_loc, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
+
+    gl.DrawArrays(gl.TRIANGLES, 0, i32(len(s.text_verts)))
 }
 
 draw_rect_ex :: proc(r: Rect, color: Color, radius: Vec4 = {0,0,0,0}) {
