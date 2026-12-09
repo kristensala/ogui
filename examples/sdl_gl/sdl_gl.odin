@@ -1,5 +1,6 @@
 /*
     TODO:
+    - Might have to migrate over to Freetype for text rendering. Stbtt small font is blurry and there is no hinting
     - Text font seems too small for the given font size
     - Render image
 
@@ -17,6 +18,9 @@
     # Hand made hero (font starting from day 162)
     https://www.youtube.com/watch?v=ZK7PezR1KgU
     https://www.youtube.com/watch?v=jG9qVQ450GA
+
+    https://lazyfoo.net/tutorials/OpenGL/index.php
+
  */
 package sdl_gl
 
@@ -35,12 +39,23 @@ import "core:os"
 Vec2 :: [2]f32
 Vec4 :: [4]f32
 
+Size :: struct {
+    w, h: f32
+}
+
 Rect :: struct {
     x: f32,
     y: f32,
     w: f32,
     h: f32,
 }
+
+Texture :: struct {
+    id: u32,
+    width: f32,
+    height: f32
+}
+
 
 Color :: struct {
     r: f32,
@@ -86,8 +101,10 @@ Font :: struct {
     glyphs: map[i32]Glyph,           // Stored glyphs in atlas; Key is the codepoint
 }
 
+// Colors
 STEEL_BLUE :: Color{32, 128, 200, 255}
 BLACK :: Color{0, 0, 0, 255}
+WHITE :: Color{255, 255, 255, 255}
 
 WINDOW_WIDTH :: 1000
 WINDOW_HEIGHT :: 500
@@ -100,7 +117,8 @@ ATLAS_H :: 1024
 
 Program_Type :: enum {
     Solid, // for rects and lines
-    Texture, // for images
+    Text, // for text and font atlas
+    Texture,
 }
 
 Solid_Uniform :: struct {
@@ -108,6 +126,12 @@ Solid_Uniform :: struct {
     mvp_loc: i32,
     radius_loc: i32,
     size_loc: i32
+}
+
+Text_Uniform :: struct {
+    proj_loc: i32,
+    tex_loc: i32,
+    color_loc: i32,
 }
 
 Texture_Uniform :: struct {
@@ -118,21 +142,15 @@ Texture_Uniform :: struct {
 
 Uniform :: union {
     Solid_Uniform,
+    Text_Uniform,
     Texture_Uniform
 }
 
 Program :: struct {
     id: u32,
     type: Program_Type,
-    vao, vbo: u32,
+    vao, vbo, ebo: u32,
     uniform: Uniform
-}
-
-GL_Uniform :: struct {
-    color_loc: i32,
-    mvp_loc: i32,
-    radius_loc: i32,
-    size_loc: i32
 }
 
 State :: struct {
@@ -151,8 +169,8 @@ State :: struct {
 @(private = "file")
 s: ^State
 
-// TODO:
-load_font_from_memory :: proc() {
+// TODO: load font using freetype
+load_font_ft :: proc() {
 }
 
 @(require_results)
@@ -170,7 +188,9 @@ load_font :: proc(path: string, size: f32) -> (Font, bool) {
     }
 
     font.size = size
-    font.scale = stbtt.ScaleForPixelHeight(&font.info, f32(size))
+    //font.scale = stbtt.ScaleForPixelHeight(&font.info, f32(size))
+    font.scale = stbtt.ScaleForMappingEmToPixels(&font.info, f32(size))
+
 
     // Unscaled font design units, not pixels.
     // For pixels multiply values with the scale value
@@ -203,8 +223,6 @@ load_font :: proc(path: string, size: f32) -> (Font, bool) {
 }
 
 destroy_font :: proc(font: ^Font) {
-    print_atlas(font^)
-
     gl.DeleteTextures(1, &font.atlas.texture)
     delete(font.data)
     delete(font.glyphs)
@@ -247,6 +265,7 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
         return g, true
     }
 
+    // Coords where to write the new glyph
     cursor_x, cursor_y, ok := atlas_alloc(&font.atlas, bitmap_box_width, bitmap_box_height)
     if !ok {
         fmt.eprintln("Could not allocate space in glyph atlas")
@@ -288,7 +307,7 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
 @(private = "file")
 @(require_results)
 atlas_alloc :: proc(a: ^Glyph_Atlas, w, h: i32) -> (x, y: i32, ok: bool) {
-    PAD :: 2
+    PAD :: 2 // there was some bleeding so add a small pad
 
     if a.cursor_x + w > a.width {
         a.cursor_x = 0
@@ -431,24 +450,19 @@ main :: proc() {
     sdl.GetWindowSizeInPixels(s.window, &w, &h)
     gl.Viewport(0, 0, w, h)
 
-    register_program_solid()
-    register_program_texture()
+    register_shapes_renderer()
+    register_text_renderer()
+    register_image_renderer()
 
-    font, font_ok := load_font("../assets/JetBrainsMono-Regular.ttf", 30)
+    img, _ := load_image("../assets/avatar.png", {10, 10})
+
+    //IBMPlexMono-Regular.ttf
+    font, font_ok := load_font("../assets/roboto.ttf", 25)
     if !font_ok {
         fmt.eprintln("Could not load the font")
         return
     }
     defer destroy_font(&font)
-
-    /*{
-        // TODO: testing
-        foo := "ükristensala'ttasdfaacccdadf" 
-        for c in foo {
-            get_glyph(&font, c)
-        }
-
-   }*/
 
     running := true
     main_loop: for running {
@@ -469,12 +483,12 @@ main :: proc() {
         gl.ClearColor(0.2, 0.3, 0.3, 1.0)
         gl.Clear(gl.COLOR_BUFFER_BIT)
 
+        draw_image(img, {100, 100, img.width, img.height})
+
         draw_rect_ex(
             {f32(w/2) - 250 - 2.5, f32(h/2) - 500 - 2.5, 500 + 5, 1000 + 5}, 
             STEEL_BLUE, 
             {20, 20, 20, 20})
-
-
 
         x := f32(w/2) - 250
         y := f32(h/2) - 500
@@ -484,10 +498,11 @@ main :: proc() {
             BLACK,
             {17, 17, 17, 17})
 
-        draw_text("testia 112üÜÜÕ90=0ää341234123fasasdfoi;lajsdf", {x + 10 , y + 10}, STEEL_BLUE, &font)
+        draw_text("testia 112üÜÜÕ90=0ää341234123fasasdfoi;lajsdf", {x + 10 , y + 10}, WHITE, &font)
         end_scissor_mode()
 
         draw_text("This is another line", {10,50}, BLACK, &font)
+
 
         sdl.GL_SwapWindow(s.window)
     }
@@ -499,21 +514,23 @@ enable_scissor_mode :: proc(x, y, w, h: i32) {
     gl.Scissor(x, y, w, h)
 }
 
-end_scissor_mode :: proc() { gl.Disable(gl.SCISSOR_TEST) } 
+end_scissor_mode :: proc() {
+    gl.Disable(gl.SCISSOR_TEST)
+} 
 
-register_program_texture :: proc() {
-    texture_program, ok := gl.load_shaders_source(texture_vertex_source, texture_fragment_source)
+register_text_renderer :: proc() {
+    text_program, ok := gl.load_shaders_source(text_vertex_source, text_fragment_source)
     if !ok {
         fmt.eprintln("Failed to create GLSL program")
         return
     }
 
-    s.programs[.Texture] = {
-        id = texture_program,
-        uniform = Texture_Uniform{}
+    s.programs[.Text] = {
+        id = text_program,
+        uniform = Text_Uniform{}
     }
 
-    p := &s.programs[.Texture]
+    p := &s.programs[.Text]
     gl.GenVertexArrays(1, &p.vao)
     gl.BindVertexArray(p.vao)
     gl.GenBuffers(1, &p.vbo)
@@ -524,18 +541,112 @@ register_program_texture :: proc() {
     gl.VertexAttribPointer(0, 2, gl.FLOAT, gl.FALSE, stride, 0)
     gl.EnableVertexAttribArray(1)
     gl.VertexAttribPointer(1, 2, gl.FLOAT, gl.FALSE, stride, offset_of(Vertex, uv))
+    gl.BindVertexArray(0) // unbind to avoid accidental mutation
 
-    //gl.UseProgram(s.programs[.Texture].id)
-    u := &s.programs[.Texture].uniform.(Texture_Uniform)
+    u := &s.programs[.Text].uniform.(Text_Uniform)
 
-    u.proj_loc = gl.GetUniformLocation(texture_program, "u_proj")
-    u.tex_loc = gl.GetUniformLocation(texture_program, "u_tex")
-    u.color_loc = gl.GetUniformLocation(texture_program, "u_color")
-
-
+    u.proj_loc = gl.GetUniformLocation(text_program, "u_proj")
+    u.tex_loc = gl.GetUniformLocation(text_program, "u_tex")
+    u.color_loc = gl.GetUniformLocation(text_program, "u_color")
 }
 
-register_program_solid :: proc() {
+destroy_text_renderer :: proc() {
+    gl.DeleteVertexArrays(1, &s.programs[.Text].vao)
+    gl.DeleteBuffers(1, &s.programs[.Text].vbo)
+    gl.DeleteProgram(s.programs[.Text].id)
+}
+
+
+// @todo: is size is present resize the image
+load_image :: proc(path: cstring, size: Maybe(Size)) -> (Texture, bool) {
+    w, h, ch: i32
+    data := stbi.load(path, &w, &h, &ch, 4)
+    if data == nil {
+        return {}, false
+    }
+    defer stbi.image_free(data)
+
+    tex: u32
+    gl.GenTextures(1, &tex)
+    gl.BindTexture(gl.TEXTURE_2D, tex)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+
+    return Texture{id = tex, width = f32(w), height = f32(h)}, true
+}
+
+draw_image :: proc(texture: Texture, dst: Rect) {
+    x, y := dst.x, dst.y
+    w, h := dst.w, dst.h
+
+    vertices := [?]f32{
+        x,     y,     0, 0,
+        x,     y + h, 0, 1,
+        x + w, y,     1, 0,
+        x + w, y + h, 1, 1,
+    }
+    
+    r := s.programs[.Texture]
+
+    gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
+    gl.BufferData(gl.ARRAY_BUFFER, size_of(vertices), raw_data(&vertices), gl.DYNAMIC_DRAW)
+
+    gl.UseProgram(r.id)
+    gl.Uniform1i(gl.GetUniformLocation(r.id, "tex"), 0)
+    gl.UniformMatrix4fv(gl.GetUniformLocation(r.id, "proj"), 1, gl.FALSE, &s.projection[0][0])
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, texture.id)
+    gl.BindVertexArray(r.vao)
+    gl.DrawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, nil)
+}
+
+
+register_image_renderer :: proc() -> bool {
+    program, program_ok := gl.load_shaders_source(image_vertex_src, image_fragment_shader_source)
+    if !program_ok {
+        fmt.eprintln("Failed to create GLSL program")
+        return false
+    }
+
+    s.programs[.Texture] = {
+        id = program,
+        type = .Texture,
+        uniform = Texture_Uniform{}
+    }
+
+    p := &s.programs[.Texture]
+
+    gl.GenVertexArrays(1, &p.vao)
+    gl.GenBuffers(1, &p.vbo)
+    gl.GenBuffers(1, &p.ebo)
+
+    gl.BindVertexArray(p.vao)
+    gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.ebo)
+
+    indices := [?]u32{0, 1, 2, 2, 1, 3}
+    gl.BufferData(gl.ELEMENT_ARRAY_BUFFER, size_of(indices), raw_data(&indices), gl.STATIC_DRAW)
+
+    stride := i32(4 * size_of(f32))
+    gl.BindBuffer(gl.ARRAY_BUFFER, p.vbo)
+    gl.EnableVertexAttribArray(0)
+    gl.VertexAttribPointer(0, 2, gl.FLOAT, gl.FALSE, stride, 0)
+    gl.EnableVertexAttribArray(1)
+    gl.VertexAttribPointer(1, 2, gl.FLOAT, gl.FALSE, stride, 2 * size_of(f32))
+    gl.BindVertexArray(0) // unbind to avoid accidental mutation
+
+    return true
+}
+
+destroy_image_renderer :: proc() {
+    gl.DeleteVertexArrays(1, &s.programs[.Texture].vao)
+    gl.DeleteBuffers(1, &s.programs[.Texture].vbo)
+    gl.DeleteProgram(s.programs[.Texture].id)
+}
+
+register_shapes_renderer :: proc() {
     program, program_ok := gl.load_shaders_source(vertex_source, fragment_source)
     if !program_ok {
         fmt.eprintln("Failed to create GLSL program")
@@ -574,8 +685,14 @@ register_program_solid :: proc() {
     gl.BindVertexArray(0) // unbind to avoid accidental mutation
 }
 
+destroy_shapes_renderer :: proc() {
+    gl.DeleteVertexArrays(1, &s.programs[.Solid].vao)
+    gl.DeleteBuffers(1, &s.programs[.Solid].vbo)
+	gl.DeleteProgram(s.programs[.Solid].id)
+}
+
 draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
-    p := &s.programs[.Texture] 
+    p := &s.programs[.Text] 
     gl.UseProgram(p.id)
 
     gl.ActiveTexture(gl.TEXTURE0)
@@ -584,11 +701,10 @@ draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
     build_text_vertices(font, text, pos.x, pos.y, &s.text_verts)
 
     gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
-
     gl.BindBuffer(gl.ARRAY_BUFFER, p.vbo)
     gl.BufferData(gl.ARRAY_BUFFER, len(s.text_verts)*size_of(Vertex), raw_data(s.text_verts), gl.DYNAMIC_DRAW)
 
-    u := p.uniform.(Texture_Uniform)
+    u := p.uniform.(Text_Uniform)
 
     gl.UniformMatrix4fv(u.proj_loc, 1, false, &s.projection[0,0])
     gl.Uniform1i(u.tex_loc, 0)
@@ -610,86 +726,16 @@ draw_rect_ex :: proc(r: Rect, color: Color, radius: Vec4 = {0,0,0,0}) {
     gl.UniformMatrix4fv(uniform.mvp_loc, 1, false, &mvp[0,0])
     gl.Uniform4f(uniform.color_loc, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
     gl.Uniform2f(uniform.size_loc, r.w, r.h)
-    gl.Uniform4f(uniform.radius_loc, radius[0], radius[1], radius[2], radius[3])
+    gl.Uniform4f(uniform.radius_loc, radius[2], radius[3], radius[0], radius[1])
     gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
 
 destroy :: proc() {
-    gl.DeleteVertexArrays(1, &s.programs[.Solid].vao)
-    gl.DeleteBuffers(1, &s.programs[.Solid].vbo)
-	gl.DeleteProgram(s.programs[.Solid].id)
-
-    gl.DeleteVertexArrays(1, &s.programs[.Texture].vao)
-    gl.DeleteBuffers(1, &s.programs[.Texture].vbo)
-    gl.DeleteProgram(s.programs[.Texture].id)
-
+    destroy_shapes_renderer()
+    destroy_text_renderer()
+    destroy_image_renderer()
     delete(s.text_verts)
 
-    free(s)
+    s^ = {}
 }
 
-// @note(ksala): use for rendering rectangles
-vertex_source := `
-#version 330 core
-layout(location = 0) in vec3 a_pos;
-uniform mat4 u_mvp;
-out vec2 v_local;
-void main() {
-    v_local = a_pos.xy;
-    gl_Position = u_mvp * vec4(a_pos, 1.0);
-}
-`
-
-fragment_source := `
-#version 330 core
-in vec2 v_local;
-uniform vec4 u_color;
-uniform vec2 u_size;
-uniform vec4 u_radius;
-out vec4 frag_color;
-
-float sd_round_box(vec2 p, vec2 b, vec4 r) {
-    float c = p.x < 0.0
-        ? (p.y < 0.0 ? r.z : r.x)
-        : (p.y < 0.0 ? r.w : r.y);
-    c = min(c, min(b.x, b.y));
-    vec2 q = abs(p) - b + c;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - c;
-}
-
-void main() {
-    vec2 p = v_local * u_size;
-    float d = sd_round_box(p, u_size * 0.5, u_radius);
-    float aa = fwidth(d);
-    float alpha = 1.0 - smoothstep(-aa, aa, d);
-    if (alpha <= 0.0) discard;
-    frag_color = vec4(u_color.rgb, u_color.a * alpha);
-}
-`
-
-// @note(ksala): use for rendering text and images
-texture_vertex_source := `
-#version 330 core
-layout(location = 0) in vec2 a_pos;  // pixels, top-left origin
-layout(location = 1) in vec2 a_uv;   // normalized [0,1] atlas UV
-
-uniform mat4 u_proj;                 // orthographic: pixels -> NDC
-
-out vec2 v_uv;
-
-void main() {
-    v_uv = a_uv;
-    gl_Position = u_proj * vec4(a_pos, 0.0, 1.0);
-}
-`
-texture_fragment_source := `
-#version 330 core
-in vec2 v_uv;
-uniform sampler2D u_tex;
-uniform vec4 u_color;
-out vec4 frag_color;
-void main() {
-    float coverage = texture(u_tex, v_uv).r;   // glyph alpha in red channel
-    frag_color = vec4(u_color.rgb, u_color.a * coverage);
-}
-`
