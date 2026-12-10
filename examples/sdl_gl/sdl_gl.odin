@@ -56,7 +56,6 @@ Texture :: struct {
     height: f32
 }
 
-
 Color :: struct {
     r: f32,
     g: f32,
@@ -115,6 +114,7 @@ GL_MINOR :: 3
 ATLAS_W :: 1024
 ATLAS_H :: 1024
 
+// Program -> Shader
 Program_Type :: enum {
     Solid, // for rects and lines
     Text, // for text and font atlas
@@ -603,7 +603,6 @@ draw_image :: proc(texture: Texture, dst: Rect) {
     gl.DrawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, nil)
 }
 
-
 register_image_renderer :: proc() -> bool {
     program, program_ok := gl.load_shaders_source(image_vertex_src, image_fragment_shader_source)
     if !program_ok {
@@ -626,7 +625,10 @@ register_image_renderer :: proc() -> bool {
     gl.BindVertexArray(p.vao)
     gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.ebo)
 
-    indices := [?]u32{0, 1, 2, 2, 1, 3}
+    indices := [?]u32{
+        0, 1, 2,
+        2, 1, 3
+    }
     gl.BufferData(gl.ELEMENT_ARRAY_BUFFER, size_of(indices), raw_data(&indices), gl.STATIC_DRAW)
 
     stride := i32(4 * size_of(f32))

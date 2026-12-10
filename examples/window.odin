@@ -1,6 +1,6 @@
 package examples
 
-import og "../"
+import og "../ogui_v1"
 import sdl "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
 import "core:strings"
@@ -91,13 +91,13 @@ main :: proc() {
 }
 
 register_gui :: proc() {
-    button := og.new_button(
+    /*button := og.new_button(
         sdl.FRect{0, 500, 200, 50},
         "Button",
         { bg_color = og.RED, text_color = og.BLACK },
         s.fonts[20])
 
-    append(&s.gui.elements, &button)
+    append(&s.gui.elements, &button)*/
 
     s.gui.input_field = og.new_input_field(
         sdl.FRect{10, 75, 200, 20},
