@@ -1,6 +1,6 @@
 package ogui
 
-rect_vertex_source := ```
+RECT_VERTEX_SOURCE :: ```
     #version 330 core
     layout(location = 0) in vec3 a_pos;
     uniform mat4 u_mvp;
@@ -11,7 +11,7 @@ rect_vertex_source := ```
     }
 ```
 
-rect_fragment_source := ```
+RECT_FRAGMENT_SOURCE :: ```
     #version 330 core
     in vec2 v_local;
     uniform vec4 u_color;
@@ -38,7 +38,7 @@ rect_fragment_source := ```
     }
 ```
 
-texture_vertex_source := ```
+TEXTURE_VERTEX_SOURCE :: ```
     #version 330 core
     layout (location = 0) in vec2 aPos;
     layout (location = 1) in vec2 aUV;
@@ -52,7 +52,7 @@ texture_vertex_source := ```
     }
 ```
 
-texture_fragment_source := ```
+TEXTURE_FRAGMENT_SOURCE :: ```
     #version 330 core
     in vec2 UV;
     out vec4 FragColor;
@@ -60,5 +60,32 @@ texture_fragment_source := ```
 
     void main() {
         FragColor = texture(tex, UV);
+    }
+```
+
+TEXT_VERTEX_SOURCE :: ```
+    #version 330 core
+    layout(location = 0) in vec2 a_pos;  // pixels, top-left origin
+    layout(location = 1) in vec2 a_uv;   // normalized [0,1] atlas UV
+
+    uniform mat4 u_proj;                 // orthographic: pixels -> NDC
+
+    out vec2 v_uv;
+
+    void main() {
+        v_uv = a_uv;
+        gl_Position = u_proj * vec4(a_pos, 0.0, 1.0);
+    }
+```
+
+TEXT_FRAGMENT_SOURCE :: ```
+    #version 330 core
+    in vec2 v_uv;
+    uniform sampler2D u_tex;
+    uniform vec4 u_color;
+    out vec4 frag_color;
+    void main() {
+        float coverage = texture(u_tex, v_uv).r;
+        frag_color = vec4(u_color.rgb, u_color.a * coverage);
     }
 ```
