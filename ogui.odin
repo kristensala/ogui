@@ -174,16 +174,32 @@ init :: proc(
 
     if !load_rect_renderer() {
         fmt.eprintln("Failed to load Rect renderer")
+
+        sdl.DestroyWindow(s.window)
+        destroy_state()
+        sdl.Quit()
         return nil, false
     }
 
     if !load_texture_renderer() {
         fmt.eprintln("Failed to load Texture renderer")
+
+        destroy_rect_renderer()
+        sdl.DestroyWindow(s.window)
+        destroy_state()
+        sdl.Quit()
         return nil, false
 
     }
+
     if !load_text_renderer() {
         fmt.eprintln("Failed to load Text renderer")
+
+        destroy_rect_renderer()
+        destroy_texture_renderer()
+        sdl.DestroyWindow(s.window)
+        destroy_state()
+        sdl.Quit()
         return nil, false
     }
 
@@ -691,6 +707,4 @@ draw_rect_ex :: proc(r: Rect, color: Color, radius: Vec4 = {0,0,0,0}) {
     gl.Uniform4f(uniforms["u_radius"].location, radius[2], radius[3], radius[0], radius[1])
     gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
-
-
 
