@@ -13,8 +13,9 @@ import "core:math"
 Vec4 :: [4]f32
 Vec2 :: [2]f32
 
-BLACK :: Color{0, 0, 0, 255}
-WHITE :: Color{255, 255, 255, 255}
+BLACK :: Color{ 0, 0, 0, 1 }
+WHITE :: Color{ 255, 255, 255, 1 }
+BROWN :: Color{ 42, 26, 21, 1 }
 
 Color :: struct {
     r: f32,
@@ -396,7 +397,7 @@ draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
 
     gl.UniformMatrix4fv(u["u_proj"].location, 1, false, &s.proj[0,0])
     gl.Uniform1i(u["u_tex"].location, 0)
-    gl.Uniform4f(u["u_color"].location, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
+    gl.Uniform4f(u["u_color"].location, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a))
 
     gl.DrawArrays(gl.TRIANGLES, 0, i32(len(font.text_verts)))
 }
@@ -702,7 +703,7 @@ draw_rect_ex :: proc(r: Rect, color: Color, radius: Vec4 = {0,0,0,0}) {
     uniforms := renderer.uniforms
 
     gl.UniformMatrix4fv(uniforms["u_mvp"].location, 1, false, &mvp[0,0])
-    gl.Uniform4f(uniforms["u_color"].location, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a)/255)
+    gl.Uniform4f(uniforms["u_color"].location, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a))
     gl.Uniform2f(uniforms["u_size"].location, r.w, r.h)
     gl.Uniform4f(uniforms["u_radius"].location, radius[2], radius[3], radius[0], radius[1])
     gl.DrawArrays(gl.TRIANGLES, 0, 6)
