@@ -172,12 +172,32 @@ init :: proc(
     gl.Viewport(0, 0, w, h)
     s.proj = glm.mat4Ortho3d(0, f32(w), f32(h), 0, -1, 1)
 
+    if !load_rect_renderer() {
+        fmt.eprintln("Failed to load Rect renderer")
+        return nil, false
+    }
+
+    if !load_texture_renderer() {
+        fmt.eprintln("Failed to load Texture renderer")
+        return nil, false
+
+    }
+    if !load_text_renderer() {
+        fmt.eprintln("Failed to load Text renderer")
+        return nil, false
+    }
+
     return s.window, true
 }
 
 unload :: proc() {
+    destroy_rect_renderer()
+    destroy_texture_renderer()
+    destroy_text_renderer()
+
     sdl.GL_DestroyContext(s.gl_ctx)
     sdl.DestroyWindow(s.window)
+
     destroy_state()
     sdl.Quit()
 }
