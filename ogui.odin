@@ -10,12 +10,17 @@ import "core:fmt"
 import "core:c"
 import "core:math"
 
+@(private = "file") FONT_ATLAS_WIDTH :: 1024
+@(private = "file") FONT_ATLAS_HEIGHT :: 1024
+
 Vec4 :: [4]f32
 Vec2 :: [2]f32
 
 BLACK :: Color{ 0, 0, 0, 1 }
 WHITE :: Color{ 255, 255, 255, 1 }
 BROWN :: Color{ 42, 26, 21, 1 }
+//ORANGE :: Color{} //TODO
+//YELLOW :: Color{} //TODO
 
 Color :: struct {
     r: f32,
@@ -24,20 +29,15 @@ Color :: struct {
     a: f32,
 }
 
-Rect :: struct {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-}
+Rect :: sdl.FRect
 
+@(private = "file")
 Renderer :: struct {
     id: u32,                        // Shader program id
     vao: u32,                       // Vertex Array Object
     vbo: u32,                       // Vertex Buffer Object
     ebo: u32,                       // Element Buffer Object
     uniforms: gl.Uniforms,          // Shader variables
-
 }
 
 Texture :: struct {
@@ -46,6 +46,7 @@ Texture :: struct {
     height: f32
 }
 
+@(private = "file")
 Vertex :: struct {
     pixels: [2]f32,
     uv: [2]f32
@@ -89,7 +90,7 @@ Glyph_Atlas :: struct {
     row_h: i32,             // Row height in texture
 }
 
-@(private = "package")
+@(private = "file")
 State :: struct {
     window: ^sdl.Window,
     gl_ctx: sdl.GLContext,
@@ -97,7 +98,7 @@ State :: struct {
 
     rect_renderer: Maybe(Renderer),
     texture_renderer: Maybe(Renderer),
-    text_renderer: Maybe(Renderer),    // TODO
+    text_renderer: Maybe(Renderer),
 }
 
 @(private = "file")
@@ -110,7 +111,10 @@ get_window :: proc() -> ^sdl.Window {
 update_projection :: proc() {
     w, h: i32
     ok := sdl.GetWindowSizeInPixels(s.window, &w, &h)
-    if w <= 0 || h <= 0 || !ok do return
+    if w <= 0 || h <= 0 || !ok {
+        assert(false, "Failed to update projection")
+        return
+    }
 
     gl.Viewport(0, 0, w, h)
     s.proj = glm.mat4Ortho3d(0, f32(w), f32(h), 0, -1, 1)
@@ -168,10 +172,7 @@ init :: proc(
     gl.Enable(gl.BLEND)
     gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 
-    w, h: i32
-    sdl.GetWindowSizeInPixels(s.window, &w, &h)
-    gl.Viewport(0, 0, w, h)
-    s.proj = glm.mat4Ortho3d(0, f32(w), f32(h), 0, -1, 1)
+    update_projection()
 
     if !load_rect_renderer() {
         fmt.eprintln("Failed to load Rect renderer")
@@ -219,6 +220,7 @@ unload :: proc() {
     sdl.Quit()
 }
 
+@(private = "file")
 destroy_state :: proc() {
     free(s)
     s = nil
@@ -255,9 +257,9 @@ load_font :: proc(font_file: cstring, font_size: f32) -> (Font, bool) {
         line_height = f32(face.height) * scale,
 
         atlas = {
-            width = 1024,
-            height = 1024,
-            pixels = make([]u8, 1024*1024),
+            width = FONT_ATLAS_WIDTH,
+            height = FONT_ATLAS_HEIGHT,
+            pixels = make([]u8, FONT_ATLAS_WIDTH*FONT_ATLAS_HEIGHT),
         }
     }
 
@@ -286,6 +288,8 @@ unload_font :: proc(font: ^Font) {
     font^ = {}
 }
 
+// Loads glyphs on command
+@(private = "file")
 get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
     if g, found := font.glyphs[i32(ch)]; found {
         return g, true
@@ -335,8 +339,8 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
     gl.PixelStorei(gl.UNPACK_ROW_LENGTH, 0)
 
     g := Glyph{
-        uv      = Rect{ x = f32(cx), y = f32(cy), w = f32(bm.width), h = f32(bm.rows) },
-        offset  = { f32(slot.bitmap_left), -f32(slot.bitmap_top) },
+        uv = Rect{ x = f32(cx), y = f32(cy), w = f32(bm.width), h = f32(bm.rows) },
+        offset = { f32(slot.bitmap_left), -f32(slot.bitmap_top) },
         advance = f32(slot.metrics.hori_advance) / 64,
     }
 
@@ -357,6 +361,7 @@ atlas_alloc :: proc(a: ^Glyph_Atlas, w, h: i32) -> (x, y: i32, ok: bool) {
 
     // TODO: atlas full -> grow
     if a.cursor_y + h > a.height {
+        assert(false, "Atlas full. No grow implemented. What to do")
         return 0, 0, false
     } 
 
@@ -380,8 +385,32 @@ print_atlas :: proc(font: Font) {
         c.ptrdiff_t(font.atlas.width))
 }
 
+// Returns the width of the text in px
+@(require_results)
+measure_text :: proc(font: ^Font, text: string) -> f32 {
+    width: f32
+    for c in text {
+        g, ok := get_glyph(font, c)
+        if !ok do return 0
+
+        width += g.advance
+    }
+
+    return width
+}
+
 draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
-    r, _ := s.text_renderer.?
+    r, ok := s.text_renderer.?
+
+    assert(ok, "Missing text renderer")
+    assert(r.id > 0, "Text renderer shader program is not set")
+
+    u := r.uniforms
+
+    assert(i32(u["u_tex"].kind) != 0, "Missing shader variable 'u_tex'")
+    assert(i32(u["u_proj"].kind) != 0, "Missing shader variable 'u_proj'")
+    assert(i32(u["u_color"].kind) != 0, "Missing shader variable 'u_color'")
+
     gl.UseProgram(r.id)
 
     gl.ActiveTexture(gl.TEXTURE0)
@@ -392,8 +421,6 @@ draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
     gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
     gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
     gl.BufferData(gl.ARRAY_BUFFER, len(font.text_verts)*size_of(Vertex), raw_data(font.text_verts), gl.DYNAMIC_DRAW)
-
-    u := r.uniforms
 
     gl.UniformMatrix4fv(u["u_proj"].location, 1, false, &s.proj[0,0])
     gl.Uniform1i(u["u_tex"].location, 0)
@@ -453,7 +480,6 @@ build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynam
     }
 }
 
-
 draw_texture :: proc(texture: Texture, dst: Rect) {
     x, y := dst.x, dst.y
     w, h := dst.w, dst.h
@@ -469,6 +495,9 @@ draw_texture :: proc(texture: Texture, dst: Rect) {
 
     assert(ok, "Texture renderer should not be nil")
     assert(r.id > 0, "Texture renderer shader program is not set")
+
+    assert(i32(r.uniforms["tex"].kind) != 0, "Could not find shader variable 'tex'")
+    assert(i32(r.uniforms["proj"].kind) != 0, "Could not find shader variable 'proj'")
 
     gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
     gl.BufferData(gl.ARRAY_BUFFER, size_of(vertices), raw_data(&vertices), gl.DYNAMIC_DRAW)
@@ -543,12 +572,9 @@ destroy_texture :: proc(t: ^Texture) {
     t^ = {}
 }
 
+@(private = "file")
 load_texture_renderer :: proc() -> bool {
-    program_id, ok := gl.load_shaders_source(TEXTURE_VERTEX_SOURCE, TEXTURE_FRAGMENT_SOURCE)
-    if !ok {
-        fmt.eprintln("Failed to load texture renderer")
-        return false
-    }
+    program_id := gl.load_shaders_source(TEXTURE_VERTEX_SOURCE, TEXTURE_FRAGMENT_SOURCE) or_return
 
     r := Renderer{
         id = program_id
@@ -585,9 +611,13 @@ load_texture_renderer :: proc() -> bool {
     return true
 }
 
+@(private = "file")
 destroy_texture_renderer :: proc() {
     renderer, ok := s.texture_renderer.?
-    if !ok do return
+    if !ok {
+        assert(ok, "Where is the texture renderer?")
+        return
+    }
 
     gl.destroy_uniforms(renderer.uniforms)
     gl.DeleteVertexArrays(1, &renderer.vao)
@@ -596,12 +626,9 @@ destroy_texture_renderer :: proc() {
 	gl.DeleteProgram(renderer.id)
 }
 
+@(private = "file")
 load_text_renderer :: proc() -> bool {
-    program_id, ok := gl.load_shaders_source(TEXT_VERTEX_SOURCE, TEXT_FRAGMENT_SOURCE)
-    if !ok {
-        fmt.eprintln("Failed to create GLSL program")
-        return false
-    }
+    program_id := gl.load_shaders_source(TEXT_VERTEX_SOURCE, TEXT_FRAGMENT_SOURCE) or_return
 
     r := Renderer{
         id = program_id
@@ -625,22 +652,19 @@ load_text_renderer :: proc() -> bool {
     return true
 }
 
+@(private = "file")
 destroy_text_renderer :: proc() {
     r, ok := s.text_renderer.?
     if !ok do return
-
 
     gl.DeleteVertexArrays(1, &r.vao)
     gl.DeleteBuffers(1, &r.vbo)
     gl.DeleteProgram(r.id)
 }
 
+@(private = "file")
 load_rect_renderer :: proc() -> bool {
-    program_id, ok := gl.load_shaders_source(RECT_VERTEX_SOURCE, RECT_FRAGMENT_SOURCE)
-    if !ok {
-        fmt.eprintln("Failed to load rect renderer")
-        return false
-    }
+    program_id := gl.load_shaders_source(RECT_VERTEX_SOURCE, RECT_FRAGMENT_SOURCE) or_return
 
     r := Renderer{
         id = program_id
@@ -676,6 +700,7 @@ load_rect_renderer :: proc() -> bool {
     return true
 }
 
+@(private = "file")
 destroy_rect_renderer :: proc() {
     renderer, ok := s.rect_renderer.?
     if !ok do return
@@ -692,6 +717,11 @@ draw_rect_ex :: proc(r: Rect, color: Color, radius: Vec4 = {0,0,0,0}) {
 
     assert(ok, "Rect renderer should not be nil")
     assert(renderer.id > 0, "Rect renderer shader program is not set")
+
+    assert(i32(renderer.uniforms["u_mvp"].kind) != 0, "Missing shader variable 'u_mvp'")
+    assert(i32(renderer.uniforms["u_color"].kind) != 0, "Missing shader variable 'u_color'")
+    assert(i32(renderer.uniforms["u_size"].kind) != 0, "Missing shader variable 'u_size'")
+    assert(i32(renderer.uniforms["u_radius"].kind) != 0, "Missing shader variable 'u_radius'")
 
     gl.UseProgram(renderer.id)
     gl.BindVertexArray(renderer.vao)

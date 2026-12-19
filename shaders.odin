@@ -1,3 +1,4 @@
+#+private
 package ogui
 
 RECT_VERTEX_SOURCE :: ```
