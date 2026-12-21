@@ -19,8 +19,8 @@ Vec2 :: [2]f32
 BLACK :: Color{ 0, 0, 0, 1 }
 WHITE :: Color{ 255, 255, 255, 1 }
 BROWN :: Color{ 42, 26, 21, 1 }
-//ORANGE :: Color{} //TODO
-//YELLOW :: Color{} //TODO
+ORANGE :: Color{ 255, 165, 0, 1}
+YELLOW :: Color{ 255, 255, 0, 1}
 
 Color :: struct {
     r: f32,
@@ -108,8 +108,7 @@ get_window :: proc() -> ^sdl.Window {
     return s.window
 }
 
-update_projection :: proc() {
-    w, h: i32
+update_projection :: proc() -> (w, h: i32) {
     ok := sdl.GetWindowSizeInPixels(s.window, &w, &h)
     if w <= 0 || h <= 0 || !ok {
         assert(false, "Failed to update projection")
@@ -118,6 +117,7 @@ update_projection :: proc() {
 
     gl.Viewport(0, 0, w, h)
     s.proj = glm.mat4Ortho3d(0, f32(w), f32(h), 0, -1, 1)
+    return w, h
 }
 
 init :: proc(
@@ -172,8 +172,6 @@ init :: proc(
     gl.Enable(gl.BLEND)
     gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 
-    update_projection()
-
     if !load_rect_renderer() {
         fmt.eprintln("Failed to load Rect renderer")
 
@@ -224,6 +222,27 @@ unload :: proc() {
 destroy_state :: proc() {
     free(s)
     s = nil
+}
+
+// TODO: testing
+font_resize :: proc(font: ^Font, size: f32) -> bool {
+    if err := ft.set_pixel_sizes(font.face, 0, u32(size)); err != .Ok {
+        fmt.eprintln("Failed to resize font")
+        return false
+    }
+
+    clear(&font.glyphs)
+
+    // OpenGL 4.4
+    //gl.ClearTexImage(font.atlas.texture, 0, gl.RED, gl.UNSIGNED_BYTE, nil)
+    gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
+    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, font.atlas.width, font.atlas.height, 0,gl.RED, gl.UNSIGNED_BYTE, nil)
+
+    font.atlas.cursor_x = 0
+    font.atlas.cursor_y = 0
+    font.atlas.row_h = 0
+
+    return true
 }
 
 load_font :: proc(font_file: cstring, font_size: f32) -> (Font, bool) {
@@ -297,7 +316,7 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
 
     glyph_index := ft.get_char_index(font.face, u64(ch))
     if glyph_index == 0 {
-        fmt.eprintln("Character codepoint is not defined in the font")
+        //fmt.eprintln("Character codepoint is not defined in the font: ", ch)
         return {}, false
     }
 
