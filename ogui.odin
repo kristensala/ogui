@@ -10,6 +10,8 @@ import "core:fmt"
 import "core:c"
 import "core:math"
 
+@(private = "file") FRAME_NS :: 16_666_667 // 1 second / 60 frames
+
 @(private = "file") FONT_ATLAS_WIDTH :: 1024
 @(private = "file") FONT_ATLAS_HEIGHT :: 1024
 
@@ -96,6 +98,7 @@ State :: struct {
     window: ^sdl.Window,
     gl_ctx: sdl.GLContext,
     proj: matrix[4, 4]f32,             // Converts coordinates into the -1..1 box the GPU actually renders 
+    fps: Maybe(u64),
 
     rect_renderer: Maybe(Renderer),
     texture_renderer: Maybe(Renderer),
@@ -105,8 +108,13 @@ State :: struct {
 @(private = "file")
 s: ^State
 
+
 get_window :: proc() -> ^sdl.Window {
     return s.window
+}
+
+set_fps :: proc(fps: u64) {
+    s.fps = fps
 }
 
 update_projection :: proc() -> (w, h: i32) {
@@ -205,6 +213,20 @@ init :: proc(
     }
 
     return s.window, true
+}
+
+swap_window :: proc(window: ^sdl.Window, start_ns: sdl.Uint64) {
+    sdl.GL_SwapWindow(window)
+
+    if fps, ok := s.fps.?; ok {
+        elapsed_ns := sdl.GetTicksNS() - start_ns
+        frame_ns := 1 / fps * 1e9
+
+        if elapsed_ns < frame_ns {
+            sdl.DelayNS(FRAME_NS - elapsed_ns)
+        }
+    }
+
 }
 
 unload :: proc() {
@@ -315,7 +337,7 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
         return g, true
     }
 
-    glyph_index := ft.get_char_index(font.face, u32(ch))
+    glyph_index := ft.get_char_index(font.face, c.ulong(ch))
     if glyph_index == 0 {
         //fmt.eprintln("Character codepoint is not defined in the font: ", ch)
         return {}, false
