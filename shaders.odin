@@ -68,13 +68,16 @@ TEXT_VERTEX_SOURCE :: ```
     #version 330 core
     layout(location = 0) in vec2 a_pos;  // pixels, top-left origin
     layout(location = 1) in vec2 a_uv;   // normalized [0,1] atlas UV
+    layout(location = 2) in vec4 a_color;   
 
     uniform mat4 u_proj;                 // orthographic: pixels -> NDC
 
     out vec2 v_uv;
+    out vec4 v_color;
 
     void main() {
         v_uv = a_uv;
+        v_color = a_color;
         gl_Position = u_proj * vec4(a_pos, 0.0, 1.0);
     }
 ```
@@ -82,11 +85,13 @@ TEXT_VERTEX_SOURCE :: ```
 TEXT_FRAGMENT_SOURCE :: ```
     #version 330 core
     in vec2 v_uv;
+    in vec4 v_color;
+
     uniform sampler2D u_tex;
-    uniform vec4 u_color;
+
     out vec4 frag_color;
     void main() {
         float coverage = texture(u_tex, v_uv).r;
-        frag_color = vec4(u_color.rgb, u_color.a * coverage);
+        frag_color = vec4(v_color.rgb, v_color.a * coverage);
     }
 ```

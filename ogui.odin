@@ -49,7 +49,8 @@ Texture :: struct {
 @(private = "file")
 Vertex :: struct {
     pixels: [2]f32,
-    uv: [2]f32
+    uv: [2]f32,
+    color: [4]f32
 }
 
 Font :: struct {
@@ -314,7 +315,7 @@ get_glyph :: proc(font: ^Font, ch: rune) -> (Glyph, bool) {
         return g, true
     }
 
-    glyph_index := ft.get_char_index(font.face, u64(ch))
+    glyph_index := ft.get_char_index(font.face, u32(ch))
     if glyph_index == 0 {
         //fmt.eprintln("Character codepoint is not defined in the font: ", ch)
         return {}, false
@@ -418,8 +419,52 @@ measure_text :: proc(font: ^Font, text: string) -> f32 {
     return width
 }
 
-draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
+text_batch_begin :: proc(f: ^Font) {
+    clear(&f.text_verts)
+}
+
+text_batch_add :: proc(font: ^Font, text: string, pos: Vec2, color: Color) {
+    build_text_vertices(font, text, pos.x, pos.y, &font.text_verts, color)
+}
+
+text_batch_draw :: proc(font: ^Font) {
+    if len(font.text_verts) == 0 do return
+
+    // Bind the shader, VAO, font atlas, and VBO as in your current draw_text.
+    // Set u_proj and u_tex, but no longer set u_color.
     r, ok := s.text_renderer.?
+
+    assert(ok, "Missing text renderer")
+    assert(r.id > 0, "Text renderer shader program is not set")
+
+    u := r.uniforms
+
+    assert(i32(u["u_tex"].kind) != 0, "Missing shader variable 'u_tex'")
+    assert(i32(u["u_proj"].kind) != 0, "Missing shader variable 'u_proj'")
+
+    gl.UseProgram(r.id)
+
+    gl.UniformMatrix4fv(u["u_proj"].location, 1, false, &s.proj[0,0])
+    gl.Uniform1i(u["u_tex"].location, 0)
+
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindVertexArray(r.vao)
+
+    gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
+    gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
+
+    gl.BufferData(gl.ARRAY_BUFFER, len(font.text_verts) * size_of(Vertex), raw_data(font.text_verts), gl.DYNAMIC_DRAW)
+    gl.DrawArrays(gl.TRIANGLES, 0, i32(len(font.text_verts)))
+
+    /*gl.BufferData(gl.ARRAY_BUFFER, len(font.text_verts)*size_of(Vertex), raw_data(font.text_verts), gl.DYNAMIC_DRAW)
+    gl.DrawArrays(gl.TRIANGLES, 0, i32(len(font.text_verts)))*/
+}
+
+draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
+    text_batch_begin(font)
+    text_batch_add(font, text, pos, color)
+    text_batch_draw(font)
+    /*r, ok := s.text_renderer.?
 
     assert(ok, "Missing text renderer")
     assert(r.id > 0, "Text renderer shader program is not set")
@@ -435,7 +480,7 @@ draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
     gl.ActiveTexture(gl.TEXTURE0)
     gl.BindVertexArray(r.vao)
 
-    build_text_vertices(font, text, pos.x, pos.y, &font.text_verts)
+    //build_text_vertices(font, text, pos.x, pos.y, &font.text_verts)
 
     gl.BindTexture(gl.TEXTURE_2D, font.atlas.texture)
     gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
@@ -445,13 +490,16 @@ draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
     gl.Uniform1i(u["u_tex"].location, 0)
     gl.Uniform4f(u["u_color"].location, f32(color.r)/255, f32(color.g)/255, f32(color.b)/255, f32(color.a))
 
-    gl.DrawArrays(gl.TRIANGLES, 0, i32(len(font.text_verts)))
+    gl.DrawArrays(gl.TRIANGLES, 0, i32(len(font.text_verts)))*/
 }
 
 @(private = "file")
-build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynamic]Vertex) {
-    clear(verts)
-    reserve(verts, len(text) * 6)
+build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynamic]Vertex, color: Color) {
+    //clear(verts)
+    //reserve(verts, len(text) * 6)
+    reserve(verts, len(verts^) + len(text) * 6)
+
+    rgba := [4]f32{color.r / 255, color.g / 255, color.b / 255, color.a}
 
     inv_w := 1.0 / f32(font.atlas.width)
     inv_h := 1.0 / f32(font.atlas.height)
@@ -487,12 +535,12 @@ build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynam
         v1 := (g.uv.y + g.uv.h) * inv_h
 
         append(verts,
-            Vertex{{x0, y0}, {u0, v0}}, // top-left
-            Vertex{{x1, y0}, {u1, v0}}, // top-right
-            Vertex{{x1, y1}, {u1, v1}}, // bottom-right
-            Vertex{{x0, y0}, {u0, v0}}, // top-left
-            Vertex{{x1, y1}, {u1, v1}}, // bottom-right
-            Vertex{{x0, y1}, {u0, v1}}, // bottom-left
+            Vertex{{x0, y0}, {u0, v0}, rgba}, // top-left
+            Vertex{{x1, y0}, {u1, v0}, rgba}, // top-right
+            Vertex{{x1, y1}, {u1, v1}, rgba}, // bottom-right
+            Vertex{{x0, y0}, {u0, v0}, rgba}, // top-left
+            Vertex{{x1, y1}, {u1, v1}, rgba}, // bottom-right
+            Vertex{{x0, y1}, {u0, v1}, rgba}, // bottom-left
         )
 
         pen_x += g.advance
@@ -659,6 +707,9 @@ load_text_renderer :: proc() -> bool {
     gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
 
     stride := i32(size_of(Vertex))
+    gl.EnableVertexAttribArray(2)
+    gl.VertexAttribPointer(2, 4, gl.FLOAT, gl.FALSE, stride, offset_of(Vertex, color))
+
     gl.EnableVertexAttribArray(0)
     gl.VertexAttribPointer(0, 2, gl.FLOAT, gl.FALSE, stride, 0)
     gl.EnableVertexAttribArray(1)
