@@ -598,13 +598,22 @@ draw_texture :: proc(texture: Texture, dst: Rect) {
     gl.DrawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, nil)
 }
 
-load_texture_from_memory :: proc(buffer: [^]byte, len: i32) -> (Texture, bool) {
-    x, y, ch: i32
-    data := stbi.load_from_memory(buffer, len, &x, &y, &ch, 4)
+// If size is nil the load the image
+// with original size otherwise resize
+load_texture_from_memory :: proc(buffer: [^]byte, len: i32, size: Maybe([2]i64) = nil) -> (Texture, bool) {
+    w, h, ch: i32
+    data := stbi.load_from_memory(buffer, len, &w, &h, &ch, 4)
     if data == nil {
         return {}, false
     }
     defer stbi.image_free(data)
+
+    s, resize := size.?
+    dst: [^]u8
+    if resize {
+        dst = make([^]u8, s.x * s.y * 4)
+        stbi.resize_uint8_linear(data, i64(w), i64(h), 0, dst, s.x, s.y, 0, stbi.pixel_layout.RGBA)
+    }
 
     tex: u32
     gl.GenTextures(1, &tex)
@@ -613,13 +622,22 @@ load_texture_from_memory :: proc(buffer: [^]byte, len: i32) -> (Texture, bool) {
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, x, y, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+
+    if resize {
+        gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, i32(s.x), i32(s.y), 0, gl.RGBA, gl.UNSIGNED_BYTE, dst)
+    } else {
+        gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+    }
     gl.BindTexture(gl.TEXTURE_2D, 0)
+
+    if resize {
+        free(dst)
+    }
 
     t := Texture{
         id = tex,
-        width = f32(x),
-        height = f32(y)
+        width = resize ? f32(s.x) : f32(w),
+        height = resize ? f32(s.y) : f32(h)
     }
 
     return t, true
