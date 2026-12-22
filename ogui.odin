@@ -10,8 +10,6 @@ import "core:fmt"
 import "core:c"
 import "core:math"
 
-@(private = "file") FRAME_NS :: 16_666_667 // 1 second / 60 frames
-
 @(private = "file") FONT_ATLAS_WIDTH :: 1024
 @(private = "file") FONT_ATLAS_HEIGHT :: 1024
 
@@ -220,10 +218,10 @@ swap_window :: proc(window: ^sdl.Window, start_ns: sdl.Uint64) {
 
     if fps, ok := s.fps.?; ok {
         elapsed_ns := sdl.GetTicksNS() - start_ns
-        frame_ns := 1 / fps * 1e9
+        frame_ns := 1e9 / fps
 
         if elapsed_ns < frame_ns {
-            sdl.DelayNS(FRAME_NS - elapsed_ns)
+            sdl.DelayNS(frame_ns - elapsed_ns)
         }
     }
 
