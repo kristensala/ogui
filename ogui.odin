@@ -9,6 +9,7 @@ import ft "freetype"
 import "core:fmt"
 import "core:c"
 import "core:math"
+import "core:strings"
 
 @(private = "file") FONT_ATLAS_WIDTH :: 1024
 @(private = "file") FONT_ATLAS_HEIGHT :: 1024
@@ -69,6 +70,13 @@ Font :: struct {
     glyphs: map[i32]Glyph,           // Stored glyphs in atlas; Key is the codepoint
 
     text_verts: [dynamic]Vertex,
+}
+
+Text :: struct {
+    font: ^Font,
+    value: string,
+    width: f32,
+    height: f32,
 }
 
 @(private = "file")
@@ -443,8 +451,8 @@ text_batch_begin :: proc(f: ^Font) {
     clear(&f.text_verts)
 }
 
-text_batch_add :: proc(font: ^Font, text: string, pos: Vec2, color: Color) {
-    build_text_vertices(font, text, pos.x, pos.y, &font.text_verts, color)
+text_batch_add :: proc(font: ^Font, text: string, pos: Vec2, color: Color, max_width: Maybe(f32) = nil) {
+    build_text_vertices(font, text, pos.x, pos.y, &font.text_verts, color, max_width)
 }
 
 text_batch_draw :: proc(font: ^Font) {
@@ -514,7 +522,7 @@ draw_text :: proc(text: string, pos: Vec2, color: Color, font: ^Font) {
 }
 
 @(private = "file")
-build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynamic]Vertex, color: Color) {
+build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynamic]Vertex, color: Color, max_width: Maybe(f32) = nil) {
     //clear(verts)
     //reserve(verts, len(text) * 6)
     reserve(verts, len(verts^) + len(text) * 6)
@@ -526,6 +534,7 @@ build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynam
 
     pen_x := x
     baseline := y + font.ascent
+    mw, has_max_width := max_width.?
 
     for r in text {
         if r == '\n' {
@@ -548,6 +557,7 @@ build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynam
         x1 := x0 + g.uv.w
         y1 := y0 + g.uv.h
 
+
         // Where in atlas
         u0 := g.uv.x * inv_w
         v0 := g.uv.y * inv_h
@@ -564,6 +574,9 @@ build_text_vertices :: proc(font: ^Font, text: string, x, y: f32, verts: ^[dynam
         )
 
         pen_x += g.advance
+        if has_max_width && pen_x >= (mw + x) {
+            break
+        }
     }
 }
 
@@ -643,13 +656,23 @@ load_texture_from_memory :: proc(buffer: [^]byte, len: i32, size: Maybe([2]i64) 
     return t, true
 }
 
-load_texture :: proc(path: cstring) -> (Texture, bool) {
+load_texture :: proc(path: string, size: Maybe([2]i64) = nil) -> (Texture, bool) {
+    cpath := strings.clone_to_cstring(path)
+    defer delete(cpath)
+
     w, h, ch: i32
-    data := stbi.load(path, &w, &h, &ch, 4)
+    data := stbi.load(cpath, &w, &h, &ch, 4)
     if data == nil {
         return {}, false
     }
     defer stbi.image_free(data)
+
+    s, resize := size.?
+    dst: [^]u8
+    if resize {
+        dst = make([^]u8, s.x * s.y * 4)
+        stbi.resize_uint8_linear(data, i64(w), i64(h), 0, dst, s.x, s.y, 0, stbi.pixel_layout.RGBA)
+    }
     
     tex: u32
     gl.GenTextures(1, &tex)
@@ -658,15 +681,25 @@ load_texture :: proc(path: cstring) -> (Texture, bool) {
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+
+    if resize {
+        gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, i32(s.x), i32(s.y), 0, gl.RGBA, gl.UNSIGNED_BYTE, dst)
+    } else {
+        gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+    }
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+
+    if resize {
+        free(dst)
+    }
 
     // unbind
     gl.BindTexture(gl.TEXTURE_2D, 0)
 
     t := Texture{
         id = tex,
-        width = f32(w),
-        height = f32(h)
+        width = resize ? f32(s.x) : f32(w),
+        height = resize ? f32(s.y) : f32(h)
     }
 
     return t, true
@@ -845,5 +878,18 @@ draw_rect_ex :: proc(r: Rect, color: Color, radius: Vec4 = {0,0,0,0}) {
     gl.Uniform2f(uniforms["u_size"].location, r.w, r.h)
     gl.Uniform4f(uniforms["u_radius"].location, radius[2], radius[3], radius[0], radius[1])
     gl.DrawArrays(gl.TRIANGLES, 0, 6)
+}
+
+create_text :: proc(font: ^Font, label: string) -> Text {
+    width := measure_text(font, label)
+
+    txt := Text{
+        font = font,
+        value = label,
+        width = width,
+        height = font.line_height
+    }
+
+    return txt
 }
 
